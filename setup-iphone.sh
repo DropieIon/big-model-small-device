@@ -62,7 +62,7 @@ else
     fi
 fi
 
-cd "$ROOT/ios"
+cd "$ROOT/metal/iphone/ios"
 xcodegen generate --quiet >/dev/null || die "XcodeGen could not make the Xcode project."
 DD=$ROOT/build/ios
 

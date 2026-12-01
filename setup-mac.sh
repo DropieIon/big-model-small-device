@@ -75,7 +75,7 @@ step "3/4  Building Flash Engine (the first build takes a few minutes)"
 if pgrep -xq FlashEngine; then
     info "Flash Engine is running; it will be closed and replaced."
 fi
-MODEL="$MODEL" "$ROOT/mac/build-app.sh" 2>&1 | grep -E "^(built|installed):" | sed 's/^/    /' \
+MODEL="$MODEL" "$ROOT/metal/mac/build-app.sh" 2>&1 | grep -E "^(built|installed):" | sed 's/^/    /' \
     || die "The build failed. The details are in build_app/build.log."
 ok "installed in /Applications"
 

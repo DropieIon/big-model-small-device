@@ -1,9 +1,9 @@
 # build output
 build*/
-ios/build*/
+metal/iphone/ios/build*/
 DerivedData/
 *.xcresult
-ios/*.xcodeproj/
+metal/iphone/ios/*.xcodeproj/
 
 # models (GGUF / .glms files are tens to hundreds of GB)
 /models/
@@ -11,13 +11,13 @@ ios/*.xcodeproj/
 *.glms.partial
 *.state
 
-# the iPhone Linux sandbox, downloaded and built by ios/Linux/build.sh
-ios/Linux/.build/
-ios/Linux/lib/
-ios/Linux/rootfs/
+# the iPhone Linux sandbox, downloaded and built by metal/iphone/ios/Linux/build.sh
+metal/iphone/ios/Linux/.build/
+metal/iphone/ios/Linux/lib/
+metal/iphone/ios/Linux/rootfs/
 
 # local secrets: the Brave Search API key can be bundled from this file (never commit it)
-ios/GLMPhone/BraveKey.txt
+metal/iphone/ios/GLMPhone/BraveKey.txt
 
 .DS_Store
 venv/
@@ -25,3 +25,7 @@ __pycache__/
 
 # private tools the setup scripts download (cmake, XcodeGen)
 .tools/
+
+# written by setup-cuda.sh
+cuda/run-server.sh
+build_cuda*

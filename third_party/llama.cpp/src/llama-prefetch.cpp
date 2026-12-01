@@ -16,6 +16,12 @@
 #if defined(__APPLE__) || defined(__linux__)
 #include <sys/mman.h>
 #include <unistd.h>
+// mincore()'s residency vector: char * on macOS, unsigned char * on Linux
+#if defined(__APPLE__)
+typedef char mincore_t;
+#else
+typedef unsigned char mincore_t;
+#endif
 #define LLAMA_PREFETCH_POSIX 1
 #endif
 
@@ -88,7 +94,7 @@ struct prefetcher {
     void run() {
 #ifdef LLAMA_PREFETCH_POSIX
         std::vector<char> buf(CHUNK);
-        std::vector<char> vec(CHUNK / 4096 + 2);
+        std::vector<mincore_t> vec(CHUNK / 4096 + 2);
         for (;;) {
             job j;
             {
@@ -127,7 +133,7 @@ struct prefetcher {
             // read together, so they tend to leave the cache together)
             static const bool sample = env_int("LLAMA_EXPERT_PREFETCH_SAMPLE", 1) != 0;
             if (m && sample && last - first > 2*page) {
-                char v0 = 0, v1 = 0;
+                mincore_t v0 = 0, v1 = 0;
                 if (mincore((void *) (m->addr + first), page, &v0) == 0 &&
                     mincore((void *) (m->addr + last - page), page, &v1) == 0 && (v0 & 1) && (v1 & 1)) {
                     n_skipped++;

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(glm_stream CXX)
+project(big_model_small_device CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -8,9 +8,19 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 set(CMAKE_CXX_FLAGS_RELEASE "-O3")
 
-# Vendored llama.cpp (third_party/llama.cpp, upstream a946eb5 + expert prefetch): the DeepSeek-V4.1 runner.
+# Layout: metal/iphone (our own engine, iPhone + Mac CPU/Metal), metal/mac (Flash Engine, llama.cpp on Metal),
+# cuda (llama.cpp on an NVIDIA GPU). metal/mac and cuda share the vendored llama.cpp in third_party/.
+#
+#   cmake -S . -B build                                   iPhone engine, glmconvert, glmcli, tests
+#   cmake -S . -B build_llama -DBIGLLM_LLAMACPP=ON         + llama.cpp (Metal on a Mac)
+#   cmake -S . -B build_cuda -DBIGLLM_ENGINE=OFF -DBIGLLM_LLAMACPP=ON -DGGML_CUDA=ON   llama.cpp on CUDA (cuda/)
+option(BIGLLM_ENGINE "metal/iphone: the iPhone engine, glmconvert, glmcli and its tests" ON)
+
+# Vendored llama.cpp (third_party/llama.cpp, upstream a946eb5 + expert prefetch): DeepSeek-V4.1 on the Mac,
+# Kimi K3.1 Pro on CUDA.
 # Added before the -march option below so ggml keeps its own CPU flags (SME, i8mm).
 option(BIGLLM_APP "with BIGLLM_LLAMACPP: build libflashengine.dylib (+ web UI) for the Flash Engine menu bar app" OFF)
+option(BIGLLM_WEB_UI "with BIGLLM_LLAMACPP: llama-server also serves the browser chat (prebuilt UI, set HF_UI_VERSION=b12431)" OFF)
 option(BIGLLM_LLAMACPP "build the vendored llama.cpp (llama-server, llama-completion, llama-bench, llama-speculative-simple, llama-quantize, llama-perplexity)" OFF)
 if(BIGLLM_LLAMACPP)
   # enable the languages here: enabled first inside ggml-metal's scope, they would be half set up at this level
@@ -24,8 +34,8 @@ if(BIGLLM_LLAMACPP)
     set(${opt} OFF CACHE BOOL "" FORCE)
   endforeach()
   set(LLAMA_TOOLS_INSTALL OFF CACHE BOOL "" FORCE)
-  if(BIGLLM_APP)
-    # the Flash Engine app serves the browser chat too: prebuilt UI assets from llama.cpp's public HF bucket
+  if(BIGLLM_APP OR BIGLLM_WEB_UI)
+    # the Flash Engine app (and setup-cuda.sh) serve the browser chat too: prebuilt UI assets from llama.cpp's public HF bucket
     set(LLAMA_USE_PREBUILT_UI ON CACHE BOOL "" FORCE)
   endif()
   add_subdirectory(third_party/llama.cpp)
@@ -43,58 +53,15 @@ if(BIGLLM_LLAMACPP)
   add_subdirectory(third_party/llama.cpp/tools/server ${CMAKE_BINARY_DIR}/llama/server)
   set(PROJECT_SOURCE_DIR ${BIGLLM_SAVED_PSD})
   if(BIGLLM_APP)
-    # mac/FlashEngine: the server in one dylib for the menu bar app (configure with -DBUILD_SHARED_LIBS=OFF
-    # so llama.cpp and ggml are linked in; mac/build-app.sh does this)
-    add_library(flashengine SHARED mac/FlashEngine/Engine/flash_engine.cpp)
-    target_include_directories(flashengine PRIVATE third_party/llama.cpp/tools/server mac/FlashEngine/Engine)
+    # metal/mac/FlashEngine: the server in one dylib for the menu bar app (configure with -DBUILD_SHARED_LIBS=OFF
+    # so llama.cpp and ggml are linked in; metal/mac/build-app.sh does this)
+    add_library(flashengine SHARED metal/mac/FlashEngine/Engine/flash_engine.cpp)
+    target_include_directories(flashengine PRIVATE third_party/llama.cpp/tools/server metal/mac/FlashEngine/Engine)
     target_link_libraries(flashengine PRIVATE llama-server-impl)
     set_target_properties(flashengine PROPERTIES INSTALL_NAME_DIR "@rpath" BUILD_WITH_INSTALL_NAME_DIR ON)
   endif()
 endif()
 
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64")
-  add_compile_options(-march=armv8.2-a+dotprod+fp16)
+if(BIGLLM_ENGINE)
+  add_subdirectory(metal/iphone)
 endif()
-
-add_library(glmengine STATIC
-  engine/kernels.cpp
-  engine/model_file.cpp
-  engine/tokenizer.cpp
-  engine/glm_engine.cpp
-  engine/qwen35.cpp
-  engine/convert.cpp
-  engine/gpu_stub.cpp)
-if(APPLE)
-  # Metal backend for batched matmuls (engine/gpu.mm, ARC)
-  enable_language(OBJCXX)
-  target_sources(glmengine PRIVATE engine/gpu.mm)
-  set_source_files_properties(engine/gpu.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
-  target_link_libraries(glmengine PUBLIC "-framework Metal" "-framework MetalPerformanceShaders" "-framework Foundation")
-endif()
-target_include_directories(glmengine PUBLIC engine)
-find_package(Threads REQUIRED)
-target_link_libraries(glmengine PUBLIC Threads::Threads)
-
-add_executable(glmconvert tools/glmconvert.cpp)
-find_package(CURL REQUIRED)
-target_link_libraries(glmconvert glmengine CURL::libcurl)
-
-add_executable(glmcli tools/glmcli.cpp)
-target_link_libraries(glmcli glmengine)
-
-add_executable(test_tokenizer tests/test_tokenizer.cpp)
-target_link_libraries(test_tokenizer glmengine)
-
-add_executable(test_kernels tests/test_kernels.cpp)
-target_link_libraries(test_kernels glmengine)
-add_executable(test_binmat tests/test_binmat.cpp)
-target_link_libraries(test_binmat glmengine)
-
-add_executable(test_spec tests/test_spec.cpp)
-target_link_libraries(test_spec glmengine)
-add_executable(test_state tests/test_state.cpp)
-target_link_libraries(test_state glmengine)
-add_executable(test_context tests/test_context.cpp)
-target_link_libraries(test_context glmengine)
-add_executable(test_gpu tests/test_gpu.cpp)
-target_link_libraries(test_gpu glmengine)

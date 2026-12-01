@@ -71,7 +71,7 @@ need_cmake() {
     ok "$(cmake --version | head -1)"
 }
 
-# XcodeGen (makes the Xcode project from ios/project.yml): a pinned release in .tools/
+# XcodeGen (makes the Xcode project from metal/iphone/ios/project.yml): a pinned release in .tools/
 need_xcodegen() {
     if ! command -v xcodegen >/dev/null 2>&1; then
         info "XcodeGen is not installed; downloading it into .tools/…"

@@ -24,8 +24,8 @@ SOFTWARE.
 
 Exceptions:
 
-- ios/Linux/ is licensed under the GNU General Public License v3 (see
-  ios/Linux/COPYING): it is built against and linked with ios-linuxkit, which
+- metal/iphone/ios/Linux/ is licensed under the GNU General Public License v3 (see
+  metal/iphone/ios/Linux/COPYING): it is built against and linked with ios-linuxkit, which
   is GPLv3.
 - third_party/llama.cpp/ keeps its own MIT license (third_party/llama.cpp/LICENSE),
   Copyright (c) 2023-2026 The ggml authors.

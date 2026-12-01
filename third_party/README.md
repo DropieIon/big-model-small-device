@@ -6,7 +6,7 @@ A pruned copy of [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT, © the
 32 GB Mac by streaming the experts from the SSD.
 
 **Kept:**
-- `ggml` (CPU, Metal, BLAS and RPC backends only), `src`, `include`, `common`, `vendor`, `cmake`
+- `ggml` (CPU, Metal, CUDA, BLAS and RPC backends only; CUDA for `cuda/`), `src`, `include`, `common`, `vendor`, `cmake`
 - `tools/completion`, `tools/llama-bench`, `tools/quantize`, `tools/perplexity`, `tools/server` (+ `tools/mtmd`)
 - from `tools/ui`, only the CMake file and templates. The web chat itself is downloaded at build time, only for
   the Flash Engine app.

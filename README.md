@@ -15,22 +15,34 @@ Two engines and two apps:
   SwiftUI chat app with an agent mode: web search, a JavaScript sandbox, files and a real Alpine Linux shell.
 - **Mac:** a fork of [llama.cpp](https://github.com/ggml-org/llama.cpp) with expert prefetch. **Flash Engine**
   is a menu bar app that runs it in-process and serves an OpenAI-compatible API plus a browser chat.
+- **CUDA (experimental):** the same fork on one rented A100 80GB runs Kimi K3.1 Pro (2.8T parameters, 593 GB at
+  1 bit) at ~0.8 tok/s, with the experts streamed from a local NVMe disk to the GPU. See [cuda/README.md](cuda/README.md).
 
 ---
 
 ## What's in the repo
 
+Folders are grouped by the GPU API each part runs on. There is no MLX code: the iPhone engine talks to Metal
+directly, and the Mac and CUDA engines are llama.cpp.
+
 ```
-setup-mac.sh      one command: model download, build and install of the Mac app
-setup-iphone.sh   one command: model conversion, build and install of the iPhone app (or a simulator)
-engine/           iPhone engine (C++17, NEON, Metal): Qwen3.5/3.6 hybrid models (Gated DeltaNet + gated attention),
-                  Qwen MoE, MTP speculative decoding, an experimental GLM-5.3 path, BPE tokenizer, flash streaming
-tools/            glmconvert: Hugging Face safetensors → .glms (local folder or straight from huggingface.co)
-                  glmcli: runs a .glms model on the Mac, with the phone's memory limits if you want
-tests/            reference-logit checks against transformers, plus kernel, tokenizer, speculation, state and GPU tests
-ios/              the iPhone app (SwiftUI + an Obj-C++ bridge to the engine), its UI tests, the Linux sandbox
-mac/              Flash Engine, the menu bar app for DeepSeek-V4.1 on the Mac
-third_party/      llama.cpp (pruned) with our changes: expert prefetch, faster 1-bit kernels, in-process restarts
+setup-mac.sh        one command: model download, build and install of the Mac app
+setup-iphone.sh     one command: model conversion, build and install of the iPhone app (or a simulator)
+setup-cuda.sh       one command, on a Linux GPU machine: Kimi K3.1 Pro on one 80 GB NVIDIA GPU (experimental)
+
+metal/              Apple GPUs
+  iphone/           our own engine and the iPhone app
+    engine/         C++17, NEON, Metal: Qwen3.5/3.6 hybrid models (Gated DeltaNet + gated attention), Qwen MoE,
+                    MTP speculative decoding, an experimental GLM-5.3 path, BPE tokenizer, flash streaming
+    tools/          glmconvert: Hugging Face safetensors → .glms (local folder or straight from huggingface.co)
+                    glmcli: runs a .glms model on the Mac, with the phone's memory limits if you want
+    tests/          reference-logit checks against transformers, plus kernel, tokenizer, speculation, state and GPU tests
+    ios/            the iPhone app (SwiftUI + an Obj-C++ bridge to the engine), its UI tests, the Linux sandbox
+  mac/              Flash Engine, the menu bar app for DeepSeek-V4.1 (llama.cpp on Metal)
+cuda/               NVIDIA GPUs: Kimi K3.1 Pro (2.8T) on one A100 80GB, llama.cpp on CUDA (see cuda/README.md)
+third_party/        llama.cpp (pruned: CPU, Metal, CUDA) with our changes: expert prefetch, faster 1-bit kernels,
+                    in-process restarts. Shared by metal/mac and cuda.
+scripts/            helpers for the setup scripts
 ```
 
 ## The iPhone engine
@@ -136,6 +148,9 @@ cd big-model-small-device
 ./setup-iphone.sh     # iPhone: makes the 35B model (~20 GB), builds the app, installs it and the model on your iPhone
 ```
 
+On a Linux machine with an 80 GB NVIDIA GPU (e.g. a rented A100), `./setup-cuda.sh` does the same for Kimi K3.1
+Pro: see [cuda/README.md](cuda/README.md).
+
 | | `./setup-mac.sh` | `./setup-iphone.sh` |
 |---|---|---|
 | You need | Apple Silicon Mac, 32 GB RAM, ~240 GB free | Apple Silicon Mac with [Xcode](https://apps.apple.com/app/xcode/id497799835) (free) signed in to your Apple ID (*Xcode → Settings → Accounts*; a free Apple ID works), ~25 GB free; an iPhone with 12 GB RAM (iPhone 17 Pro) and ~25 GB free, connected by cable |
@@ -148,7 +163,7 @@ the app doesn't open, trust it in *Settings → General → VPN & Device Managem
 works for 7 days; then run `./setup-iphone.sh` again (the model stays on the phone).
 
 Web search on the iPhone works without a key (DuckDuckGo, then Wikipedia). To use Brave Search instead, put your
-API key in `ios/GLMPhone/BraveKey.txt` before running the script (git-ignored, bundled into the app).
+API key in `metal/iphone/ios/GLMPhone/BraveKey.txt` before running the script (git-ignored, bundled into the app).
 
 ### By hand
 
@@ -163,12 +178,12 @@ pip install -U "huggingface_hub[cli]"
 huggingface-cli download unsloth/DeepSeek-V4.1-Flash-1017-GGUF --include "UD-IQ1_S/*" --local-dir models/dsv41
 
 # build Flash Engine and install it in /Applications (the first build takes a few minutes)
-mac/build-app.sh
+metal/mac/build-app.sh
 open "/Applications/Flash Engine.app"
 ```
 
-If the model is somewhere else, set `MODEL=/path/to/…-00001-of-00005.gguf mac/build-app.sh`, or choose the file
-from the app's right-click menu. Details: [mac/README.md](mac/README.md).
+If the model is somewhere else, set `MODEL=/path/to/…-00001-of-00005.gguf metal/mac/build-app.sh`, or choose the file
+from the app's right-click menu. Details: [metal/mac/README.md](metal/mac/README.md).
 
 Without the app (llama.cpp's own tools, same settings):
 
@@ -196,11 +211,11 @@ cmake -S . -B build && cmake --build build -j
 # 3. try it on the Mac first: --pin limits RAM like the phone does
 ./build/glmcli models/Qwen3.6-35B-A3B-q4.glms -p "What is the capital of France?" -n 64 --pin 6
 
-# 4. the app: set DEVELOPMENT_TEAM (and a bundle ID of your own) in ios/project.yml, then
-cd ios && xcodegen generate && open BigModelSmallPhone.xcodeproj
+# 4. the app: set DEVELOPMENT_TEAM (and a bundle ID of your own) in metal/iphone/ios/project.yml, then
+cd metal/iphone/ios && xcodegen generate && open BigModelSmallPhone.xcodeproj
 ```
 
-The first Xcode build runs `ios/Linux/build.sh`, which downloads and builds ios-linuxkit and an Alpine root
+The first Xcode build runs `metal/iphone/ios/Linux/build.sh`, which downloads and builds ios-linuxkit and an Alpine root
 filesystem (both pinned and checksummed). Copy the `.glms` file to the app with Finder (the iPhone's *Files*
 tab), or open it from the Files app.
 </details>
@@ -242,7 +257,7 @@ tab), or open it from the Files app.
 
 If you ran `./setup-iphone.sh`, the app and the model are already on the phone: skip to step 3.
 
-1. **Install:** open `ios/BigModelSmallPhone.xcodeproj`, choose your iPhone as the run destination and press **Run**
+1. **Install:** open `metal/iphone/ios/BigModelSmallPhone.xcodeproj`, choose your iPhone as the run destination and press **Run**
    (⌘R). The first time, the iPhone asks you to trust the developer: *Settings → General → VPN & Device
    Management*.
 2. **Copy the model in:** connect the phone and open it in Finder → *Files* tab → drag the `.glms` file onto
@@ -280,17 +295,17 @@ cmake -S . -B build && cmake --build build -j
 
 # exactness against Hugging Face transformers on tiny random models with the real architecture
 python3 -m venv venv && venv/bin/pip install torch safetensors transformers
-venv/bin/python tests/make_tiny_qwen.py /tmp/tq path/to/qwen/tokenizer.json
-venv/bin/python tests/add_tiny_mtp.py /tmp/tq /tmp/tq-mtp
+venv/bin/python metal/iphone/tests/make_tiny_qwen.py /tmp/tq path/to/qwen/tokenizer.json
+venv/bin/python metal/iphone/tests/add_tiny_mtp.py /tmp/tq /tmp/tq-mtp
 ./build/glmconvert --model /tmp/tq-mtp --out /tmp/tq.glms --attn bf16 --ffn bf16 --lm bf16
 ./build/glmcli /tmp/tq.glms --dump-logits $(python3 -c "import json;print(','.join(map(str,json.load(open('/tmp/tq/reference.json'))['ids'])))") --prefill 9 > /tmp/out.json
-python3 tests/check.py /tmp/tq/reference.json /tmp/out.json bf16
+python3 metal/iphone/tests/check.py /tmp/tq/reference.json /tmp/out.json bf16
 ./build/test_spec /tmp/tq.glms            # speculative decoding gives exactly the greedy output
 ./build/test_state /tmp/tq.glms /tmp/tq.state
 ```
 
 The same checks exist for the MoE (`make_tiny_qwen_moe.py`) and GLM (`make_tiny.py`) architectures. The iPhone UI
-tests (`ios/UITests`) run in the simulator against the models named in `ios/project.yml`.
+tests (`metal/iphone/ios/UITests`) run in the simulator against the models named in `metal/iphone/ios/project.yml`.
 
 ## Caveats
 
@@ -306,12 +321,12 @@ tests (`ios/UITests`) run in the simulator against the models named in `ios/proj
 
 ## License
 
-MIT, see [LICENSE](LICENSE), for everything except `ios/Linux/`. llama.cpp in `third_party/llama.cpp` is
+MIT, see [LICENSE](LICENSE), for everything except `metal/iphone/ios/Linux/`. llama.cpp in `third_party/llama.cpp` is
 MIT too (its own [LICENSE](third_party/llama.cpp/LICENSE)).
 
-**The iPhone app's Linux sandbox is GPLv3.** `ios/Linux/build.sh` downloads [ios-linuxkit](https://github.com/rcarmo/ios-linuxkit)
-(GPLv3 plus an App Store permission, derived from iSH) and links it into the app. Our glue code in `ios/Linux/`
-compiles against its internals, so it is GPLv3 too ([ios/Linux/COPYING](ios/Linux/COPYING)). As a result,
+**The iPhone app's Linux sandbox is GPLv3.** `metal/iphone/ios/Linux/build.sh` downloads [ios-linuxkit](https://github.com/rcarmo/ios-linuxkit)
+(GPLv3 plus an App Store permission, derived from iSH) and links it into the app. Our glue code in `metal/iphone/ios/Linux/`
+compiles against its internals, so it is GPLv3 too ([metal/iphone/ios/Linux/COPYING](metal/iphone/ios/Linux/COPYING)). As a result,
 **an iPhone app built with the sandbox is a GPLv3 work**: if you distribute it, you must offer its source under
 the GPL. The engines, the converter, the tests and the Mac app don't use it.
 
@@ -322,7 +337,8 @@ This builds on the work of many people:
 - **[llama.cpp](https://github.com/ggml-org/llama.cpp) and ggml** (Georgi Gerganov and contributors): the Mac
   engine is their code with a few changes, and the Metal backend, GGUF and the IQ quantizations are theirs.
 - **[Unsloth](https://huggingface.co/unsloth)** for the 1-bit dynamic GGUF of DeepSeek-V4.1-Flash, which makes a
-  763B model fit on a laptop SSD at all.
+  763B model fit on a laptop SSD at all, and **[KarLexAI](https://huggingface.co/KarLexAI/Kimi-K3.1-Pro-GGUF)** for
+  the 1-bit GGUF of Kimi K3.1 Pro.
 - **[iSH](https://github.com/ish-app/ish)** (Theodore Dubois and contributors) for the idea of a userspace Linux on
   iOS without JIT, and **[ios-linuxkit](https://github.com/rcarmo/ios-linuxkit)** (Rui Carmo) for the AArch64 fork
   the app uses. **[Alpine Linux](https://alpinelinux.org)** for the root filesystem.
@@ -330,7 +346,8 @@ This builds on the work of many people:
   reference every test compares against, and [safetensors](https://github.com/huggingface/safetensors) is the
   converter's input. Thanks also for hosting all of the models.
 - **[XcodeGen](https://github.com/yonaskolb/XcodeGen)** for keeping the Xcode project out of git.
-- **The model makers:** [DeepSeek](https://github.com/deepseek-ai) for DeepSeek-V4.1, the
+- **The model makers:** [DeepSeek](https://github.com/deepseek-ai) for DeepSeek-V4.1, [Moonshot AI](https://github.com/MoonshotAI)
+  for Kimi K3.1 Pro, the
   [Qwen team](https://github.com/QwenLM) for Qwen3.5/3.6/3.8 and their MTP heads, and [Z.ai](https://github.com/zai-org)
   for GLM, all with open weights.
 - **The ideas:** Apple's ["LLM in a Flash"](https://arxiv.org/abs/2312.11514) paper (Alizadeh et al., 2023), the
