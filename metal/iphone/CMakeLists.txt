@@ -33,6 +33,10 @@ target_link_libraries(glmconvert glmengine CURL::libcurl)
 add_executable(glmcli tools/glmcli.cpp)
 target_link_libraries(glmcli glmengine)
 
+# research: forward-only model edits (tools/weightedit/README.md)
+add_executable(glmedit tools/glmedit.cpp)
+target_link_libraries(glmedit glmengine)
+
 add_executable(test_tokenizer tests/test_tokenizer.cpp)
 target_link_libraries(test_tokenizer glmengine)
 

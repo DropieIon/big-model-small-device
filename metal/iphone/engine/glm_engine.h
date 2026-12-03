@@ -282,6 +282,20 @@ class Engine {
     // Research (book 17.38): each layer's output hidden states [T x hidden] of a main-model
     // pass (token by token path, not the layer-major prompt path), e.g. to train or test drafters.
     std::function<void(int layer, const float* x, int T)> on_hidden;
+    // Research (forward-only model edits, tools/glmedit.cpp). Empty: off (the default model).
+    //   router_bias [n_layers x n_experts]: added to each main MoE layer's router logits before
+    //     the softmax and top-k, so it changes both which experts run and their weights.
+    //   steer [n_layers x hidden]: added to every token's residual after layer l.
+    // Both apply on the token path and the layer-major prompt path; the MTP drafter is left
+    // alone (it only guesses, so the text is that of the edited model).
+    std::vector<float> router_bias, steer;
+    // Research: each main MoE layer's picks [T][K] (best first), both paths.
+    std::function<void(int layer, const int* experts, int T, int K)> on_route;
+    // Research: run tokens and return the logits of every position [T x vocab] (token path,
+    // one pass; keep T small, the buffer is T x vocab floats).
+    const std::vector<float>& forward_all(const std::vector<int>& tokens);
+    void add_router_bias(const std::string& prefix, float* logits, int T, int E) const;  // prefix "L{l}."
+    void add_steer(int l, float* x, int T) const;
 
    private:
     void attn_kda(int l, const Loaded& common, const float* X, int T, float* out);

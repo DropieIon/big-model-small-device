@@ -1044,6 +1044,25 @@ void Engine::zero_scores(float* s, int E, int Er, bool prompt) const {
     for (int e = Er; e < E; e++) s[e] = leave_out ? -INFINITY : s[e] + b;
 }
 
+void Engine::add_router_bias(const std::string& prefix, float* logits, int T, int E) const {
+    // Research: router temperature (GLM_ROUTER_TEMP; <1 sharper, >1 flatter expert weights).
+    static const float temp = getenv("GLM_ROUTER_TEMP") ? (float)atof(getenv("GLM_ROUTER_TEMP")) : 1.f;
+    if (temp > 0 && temp != 1.f && prefix.size() > 1 && prefix[0] == 'L')
+        for (size_t i = 0; i < (size_t)T * E; i++) logits[i] /= temp;
+    if (router_bias.empty() || prefix.size() < 2 || prefix[0] != 'L') return;
+    const int l = std::atoi(prefix.c_str() + 1), n = std::min(E, cfg_.n_experts);
+    if ((size_t)(l + 1) * cfg_.n_experts > router_bias.size()) return;
+    const float* b = &router_bias[(size_t)l * cfg_.n_experts];
+    for (int t = 0; t < T; t++)
+        for (int e = 0; e < n; e++) logits[(size_t)t * E + e] += b[e];
+}
+
+void Engine::add_steer(int l, float* x, int T) const {
+    const int D = cfg_.hidden;
+    if (steer.empty() || (size_t)(l + 1) * D > steer.size()) return;
+    for (int t = 0; t < T; t++) axpy(1.f, &steer[(size_t)l * D], x + (size_t)t * D, D);
+}
+
 bool Engine::zero_count_on() const {
     static const int env = getenv("GLM_ZERO_COUNT") ? atoi(getenv("GLM_ZERO_COUNT")) : -1;
     return env >= 0 ? env > 0 : expert_zero_count;
@@ -1063,6 +1082,9 @@ void Engine::moe_qwen(const std::string& prefix, const Loaded& common, const flo
         float* const Y[2] = {logits.data(), sg.data()};
         matmul_n(W, Y, 2, X, T);
     }
+    if (prefix != "mtp.") add_router_bias(prefix, logits.data(), T, E);
+    std::vector<int> picks;
+    if (on_route && prefix != "mtp.") picks.resize((size_t)T * K);
     std::vector<std::vector<std::pair<int, float>>> per_expert(E);  // expert -> (token, weight)
     std::vector<int> idx(E);
     for (int t = 0; t < T; t++) {
@@ -1103,11 +1125,13 @@ void Engine::moe_qwen(const std::string& prefix, const Loaded& common, const flo
             cum += w;
             per_expert[idx[k]].push_back({t, w});  // renormalized top-k
         }
+        if (!picks.empty()) for (int k = 0; k < K; k++) picks[(size_t)t * K + k] = idx[k];
         if (route_dump && prefix != "mtp.") {
             if (t == 0) dump_routes_.assign((size_t)T * K, 0);
             for (int k = 0; k < K; k++) dump_routes_[(size_t)t * K + k] = (int16_t)idx[k];
         }
     }
+    if (!picks.empty()) on_route(std::atoi(prefix.c_str() + 1), picks.data(), T, K);
     // Fast mode, lossy (book 17.16): during writing (T <= 8), an expert that is not in memory
     // and whose router weight is below skip_w for every token is skipped instead of read
     // from flash. skip_weak_experts (app setting) or, for research, GLM_SKIP_MISS=w[:renorm]
@@ -1374,6 +1398,7 @@ void Engine::forward_qwen(const std::vector<int>& tokens, int nlogits) {
             else mlp_sliced(prefix, h.data(), T, y.data());
         }
         for (size_t i = 0; i < x.size(); i++) x[i] += y[i];
+        add_steer(l, x.data(), T);
         // Guess the next layer's experts now, so they are read while its attention runs.
         if (c.qwen_moe && expert_predict && l + 1 < c.n_layers) predict_experts(l + 1, *file_->wait(next_common), x.data(), T);
         if (route_dump && c.qwen_moe) dump_layer(l, x.data(), T);
@@ -1607,6 +1632,7 @@ void Engine::forward_qwen_layers(const std::vector<int>& tokens, int chunk, int 
             moe_qwen_pieces(prefix, *common, h.data(), pieces, y.data());
         }
         for (size_t i = 0; i < x.size(); i++) x[i] += y[i];
+        add_steer(l, x.data(), T);
         if (expert_predict && l + 1 < c.n_layers) {  // guesses for the next layer (reads only)
             const auto& pc = pieces.back();
             predict_experts(l + 1, *file_->wait(next_common), &x[(size_t)pc.first * D], pc.second);
@@ -1650,6 +1676,7 @@ void Engine::moe_qwen_pieces(const std::string& prefix, const Loaded& common, co
         const Mat W[2] = {common.mat("router"), common.mat("shared_gate")};
         float* const Y[2] = {logits.data(), sg[p].data()};
         matmul_n(W, Y, 2, Xp, T);
+        if (prefix != "mtp.") add_router_bias(prefix, logits.data(), T, E);
         // Each token's top K on all cores (the same steps per token), then the lists in
         // token order, as before (book 17.32).
         std::vector<int> topi((size_t)T * K);
@@ -1682,6 +1709,7 @@ void Engine::moe_qwen_pieces(const std::string& prefix, const Loaded& common, co
         for (int t = 0; t < T; t++)
             for (int k = 0; k < K; k++)
                 if (topi[(size_t)t * K + k] < Er) per[p][topi[(size_t)t * K + k]].push_back({t, topw[(size_t)t * K + k]});
+        if (on_route && prefix != "mtp.") on_route(std::atoi(prefix.c_str() + 1), topi.data(), T, K);
     }
     // Experts used by any piece, in ascending order; each read once.
     std::vector<int> used;
@@ -2140,6 +2168,7 @@ void Engine::predict_experts_p(const std::string& layer, const Loaded& nc, const
     std::vector<float> h(x, x + (size_t)T * D), logits((size_t)T * E);
     for (int t = 0; t < T; t++) rmsnorm(&h[(size_t)t * D], nc.f32("post_ln"), D, c.eps);
     matmul(nc.mat("router"), h.data(), T, logits.data());
+    add_router_bias(layer, logits.data(), T, E);  // guess the edited model's experts
     if (route_dump) dump_guess_ = logits;
     std::vector<int> idx(E);
     for (int t = 0; t < T; t++) {

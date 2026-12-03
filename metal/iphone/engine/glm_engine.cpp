@@ -56,6 +56,8 @@ Engine::Engine(const std::string& path, EngineOptions opt) : opt_(opt) {
             c.qwen_moe = true;
             c.n_experts = j["n_experts"].i();
             c.top_k = j["top_k"].i();
+            // Research (tools/glmedit.cpp): experts per token. Lossy, off by default.
+            if (const char* e = getenv("GLM_TOPK"); e && atoi(e) > 0) c.top_k = std::min(atoi(e), c.n_experts);
             c.moe_inter = j["moe_intermediate"].i();
         }
         has_mtp_ = file_->has_group("mtp.common");
@@ -950,6 +952,13 @@ const std::vector<float>& Engine::forward(const std::vector<int>& tokens) {
         last_tokens_.swap(acc_tok);
     }
     return logits_;
+}
+
+const std::vector<float>& Engine::forward_all(const std::vector<int>& tokens) {
+    pending_ = -1;
+    drafts_.clear();
+    forward_impl(tokens, (int)tokens.size());
+    return logits_all_;
 }
 
 void Engine::forward_impl(const std::vector<int>& tokens, int nlogits) {
