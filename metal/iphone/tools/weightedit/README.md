@@ -75,3 +75,18 @@ from its passing vs failing answers on MBPP-JS 1-100, scored on MBPP-JS 101-200 
 
 The edits rewrite a third of the answers but break about as many as they fix: noise, not skill.
 With 100 problems, a difference under about 5 points means nothing.
+
+**Router knobs.** Held-out loss JS / Python: router temperature 0.8 gives 0.419 / 0.854, 1.25 gives
+0.393 / 0.827. Only 10 experts per token lowered the JS loss (0.379), and it scored 61% on
+MBPP-JS 101-200 (+5 −2).
+
+**On the held-out test, nothing survives.**
+
+| edit | HumanEval-JS | newly pass / newly fail | HumanEval (Python) |
+|---|---|---|---|
+| none | 74.5% | | 60.4% |
+| steering layer 10 ×1 (best on MBPP-JS 101-200) | 70.2% | +0 −7 | |
+| 10 experts per token | 73.3% | +3 −5 | 59.8% (+7 −8) |
+
+Steering and routing edits change what the model does, not what it can do. On a model that is
+already good at JavaScript we found nothing to unlock with forward passes alone.
