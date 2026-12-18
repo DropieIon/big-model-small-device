@@ -1,0 +1,16 @@
+# build output
+build*/
+
+# models (GGUF files are tens to hundreds of GB)
+/models/
+
+.DS_Store
+venv/
+__pycache__/
+
+# private tools the setup scripts download (cmake)
+.tools/
+
+# written by setup-cuda.sh
+cuda/run-server.sh
+build_cuda*
