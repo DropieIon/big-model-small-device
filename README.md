@@ -6,7 +6,7 @@ storage as they are needed.**
 | Device | Model | Model file | RAM | Speed |
 |---|---|---|---|---|
 | MacBook Air M5 (fanless) | DeepSeek-V4.1-Flash (763B MoE, 1-bit), our llama.cpp fork | 233 GB | 32 GB | **6.5 tok/s** cool, ~4.4 over 30 minutes |
-| MacBook Air M5 (fanless) | Mistral 5 Flash Preview (422B MoE, 1-bit), our llama.cpp fork | 92 GB | 32 GB | **2.5 tok/s** writing, 37 tok/s prompts |
+| MacBook Air M5 (fanless) | Mistral 5 Flash Preview (422B MoE, 1-bit), our llama.cpp fork | 92 GB | 32 GB | **2.0–2.8 tok/s** writing in chat, 37 tok/s prompts |
 
 - **Mac:** a fork of [llama.cpp](https://github.com/ggml-org/llama.cpp) with expert prefetch. **Flash Engine**
   is a menu bar app that runs it in-process and serves an OpenAI-compatible API plus a browser chat.
@@ -61,17 +61,26 @@ work in a smaller latent space. Mistral lists 8×H100 as its hardware. Xylolabs'
 three times the Mac's RAM, and it runs on the same fork: the architecture comes from upstream llama.cpp
 (PR #35028), and the expert prefetch above works for its MoE layers unchanged.
 
-Measured on the 32 GB MacBook Air M5, through `llama-server` with Mistral's chat template:
+Measured on the 32 GB MacBook Air M5, through `llama-server` with Mistral's chat template, the same three
+questions at temperature 0 (a short explanation, a Python function, three tips; reasoning effort low):
 
-| run | prompt | written | speed |
-|---|---|---|---|
-| short question, reasoning effort low | 34 tokens | 284 tokens | 2.55 tok/s writing |
-| short question, reasoning effort high | 34 tokens | 600 tokens | 2.15 tok/s writing |
-| summarize this README | 2,947 tokens | 300 tokens | 37.5 tok/s prompt, 2.2 tok/s writing |
+| mode | written | writing speed |
+|---|---|---|
+| expert top-p 0.7 (default) | 1,362 tokens | **2.16 tok/s** (2.0–2.8 per answer) |
+| exact (`LLAMA_EXPERT_TOP_P=0`) | 1,247 tokens | 1.73 tok/s (1.6–2.0 per answer) |
 
-Each token reads about 0.7 GB of experts from the SSD, which sets the speed. Expert top-p (the DeepSeek speed-up
-above) is not enabled for this model, so its output is exact for the 1-bit file. The answers are good at reasoning
-effort low; at the default, high, the model thinks for a long time before it answers.
+Prompts read at 37.5 tok/s (2,947 tokens). Each token needs about 1.4 GB of experts at 1 bit, and the SSD supplies
+whatever isn't already in memory. **Expert top-p**, on by default as for DeepSeek, drops a token's weakest experts
+once the stronger ones hold 70% of the routing weight: 38% fewer experts are read. Measured against exact mode on
+WikiText-2, it gives KL divergence 0.20 and the same top token 80% of the time (0.8: KL 0.11, 86%, and 27% fewer
+experts), with no rise in perplexity. That is small next to what 1-bit costs already: Xylolabs measures this `IQ1_S`
+at 62% top-token agreement with the 4-bit model. On repetitive text the gain is bigger (3.7 vs 2.2 tok/s), because the
+smaller set of experts it keeps using stays in memory.
+
+What didn't help: prompt batches of 8,192 (prompts +13%, but the larger buffers take memory from the experts and
+writing slows down by a quarter), and removing the 128 least used experts of each layer (97.6% of the picks on a
+mixed calibration text stay covered and the file shrinks to 72 GB, but the dropped experts were rarely read
+anyway: SSD reads fell only 9%, and the pruned model was not faster).
 
 ```bash
 # the model: 3 files, 92 GB
@@ -87,7 +96,8 @@ LLAMA_EXPERT_PREFETCH=1 build_llama/llama/server/llama-server \
 The GGUF has no chat template of its own, so pass the file above, or the server falls back to a generic one and
 the model never stops. Set the reasoning effort per request with
 `"chat_template_kwargs": {"reasoning_effort": "low"}` (`low`, `high` or `max`), and use Mistral's sampling:
-temperature 1.0, top-p 1.0, min-p 0.005. The model is under the Mistral 5 Ecosystem Open-Weight License.
+temperature 1.0, top-p 1.0, min-p 0.005. Add `LLAMA_EXPERT_TOP_P=0` for exact output. The model is under the
+Mistral 5 Ecosystem Open-Weight License.
 
 ## The apps
 
@@ -202,7 +212,7 @@ build_llama/llama/server/llama-server -m models/dsv41/UD-IQ1_S/DeepSeek-V4.1-Fla
   one.
 - **1-bit is lossy.** DeepSeek's `UD-IQ1_S` and Mistral 5 Flash's `IQ1_S` answer coherently in our tests, but they
   are not the full-precision models (Xylolabs measures 62% top-1 agreement with the 4-bit reference for that
-  `IQ1_S`).
+  `IQ1_S`). Expert top-p, on by default for both, adds to that; `LLAMA_EXPERT_TOP_P=0` is exact.
   Expert top-p adds +9.5% perplexity on top; turn on exact mode if that matters.
 - **Flash Engine:** Stop during the first ~40 s of a load (one long read-ahead call over the 233 GB) takes effect
   only when that call returns.

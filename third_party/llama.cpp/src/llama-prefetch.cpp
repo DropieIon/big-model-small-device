@@ -8,6 +8,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <deque>
+#include <string>
+#include <map>
 #include <mutex>
 #include <chrono>
 #include <thread>
@@ -251,6 +253,31 @@ prefetcher & get() {
     return p;
 }
 
+// LLAMA_EXPERT_COUNTS=FILE: count how often each expert of each layer is picked (every token, every slot),
+// written as "tensor<TAB>expert<TAB>count" lines when the stats are printed. For finding rarely used experts.
+const char * expert_counts_path() {
+    static const char * path = getenv("LLAMA_EXPERT_COUNTS");
+    return path;
+}
+
+// never freed: they are read by the atexit handler, which runs after function statics made later are gone
+std::mutex & expert_counts_mutex() { static auto * m = new std::mutex; return *m; }
+std::map<std::string, std::vector<uint64_t>> & expert_counts() { static auto * c = new std::map<std::string, std::vector<uint64_t>>; return *c; }
+
+void count_experts(const char * name, const ggml_tensor * ids, int64_t n_exp) {
+    std::lock_guard<std::mutex> lock(expert_counts_mutex());
+    auto & c = expert_counts()[name];
+    c.resize(n_exp, 0);
+    for (int64_t t = 0; t < ids->ne[1]; ++t) {
+        const int32_t * row = (const int32_t *) ((const char *) ids->data + t*ids->nb[1]);
+        for (int64_t k = 0; k < ids->ne[0]; ++k) {
+            if (row[k] >= 0 && row[k] < n_exp) {
+                c[row[k]]++;
+            }
+        }
+    }
+}
+
 // the graph op: reads the selected expert ids of a layer and queues their gate, up and down slices
 void prefetch_op(ggml_tensor * dst, int ith, int nth, void * userdata) {
     (void) nth;
@@ -262,6 +289,9 @@ void prefetch_op(ggml_tensor * dst, int ith, int nth, void * userdata) {
     const int64_t n_used = ids->ne[0];
     const int64_t n_tok  = ids->ne[1];
     const int64_t n_exp  = dst->src[1]->ne[2];
+    if (!guess && expert_counts_path() != nullptr) {
+        count_experts(dst->src[1]->name, ids, n_exp);
+    }
     std::vector<char>    seen(n_exp, 0);
     std::vector<int32_t> uniq;
     for (int64_t t = 0; t < n_tok; ++t) {
@@ -422,6 +452,17 @@ void llama_prefetch_build(ggml_context * ctx, ggml_cgraph * gf, ggml_tensor * id
 void llama_prefetch_print_stats() {
     if (!llama_prefetch_enabled()) {
         return;
+    }
+    if (expert_counts_path() != nullptr) {
+        std::lock_guard<std::mutex> lock(expert_counts_mutex());
+        if (FILE * f = fopen(expert_counts_path(), "w")) {
+            for (const auto & [name, c] : expert_counts()) {
+                for (size_t e = 0; e < c.size(); ++e) {
+                    fprintf(f, "%s\t%zu\t%llu\n", name.c_str(), e, (unsigned long long) c[e]);
+                }
+            }
+            fclose(f);
+        }
     }
     auto & p = get();
     fprintf(stderr, "expert prefetch: %llu expert reads queued, %llu chunks read (%.2f GB), %llu chunks already resident\n",

@@ -2424,14 +2424,15 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
 
         weights = ggml_reshape_3d(ctx0, weights, 1, n_expert_used, n_tokens);
     }
-    // LLAMA_EXPERT_TOP_P (lossy, on by default at 0.7, DeepSeek-V4.1, writing only): keep the strongest expert, then drop each
+    // LLAMA_EXPERT_TOP_P (lossy, on by default at 0.7, DeepSeek-V4.1 and Mistral NemoChonk, writing only): keep the strongest expert, then drop each
     // further one once the weights before it reach p. A dropped slot gets weight 0 and the id of the
     // first expert, so nothing new is read for it. Weights are not renormalized.
     // default 0.7 here (this repo's choice: +20% writing for +9.5% perplexity); 0 turns it off
     // read per graph build, not once per process: the Flash Engine app switches it between in-process restarts
     const char * expert_top_p_env = getenv("LLAMA_EXPERT_TOP_P");
+    // Mistral NemoChonk (Mistral 5 Flash) uses the same default: +25% writing in chat, KL 0.20 vs exact on its IQ1_S
     const float expert_top_p = expert_top_p_env ? (float) atof(expert_top_p_env) : 0.7f;
-    if (arch == LLM_ARCH_DEEPSEEK41 && expert_top_p > 0.0f && expert_top_p < 1.0f && n_expert_used > 1 && n_tokens <= 8) {
+    if ((arch == LLM_ARCH_DEEPSEEK41 || arch == LLM_ARCH_NEMOCHONK) && expert_top_p > 0.0f && expert_top_p < 1.0f && n_expert_used > 1 && n_tokens <= 8) {
         ggml_tensor * w2   = ggml_reshape_2d(ctx0, weights, n_expert_used, n_tokens);
         ggml_tensor * tot  = ggml_sum_rows(ctx0, w2);                                     // [1, n_tokens]
         ggml_tensor * excl = ggml_div(ctx0, ggml_sub(ctx0, ggml_cumsum(ctx0, w2), w2), tot); // share before each slot
